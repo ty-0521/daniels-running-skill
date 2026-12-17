@@ -723,7 +723,7 @@ def check_progression(
     Returns
     -------
     list of ProgressionIssue
-        空列表表示合规。
+        空列表表示没有发现加量违规；它只检查加量节奏这一项。
 
     Raises
     ------

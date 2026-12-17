@@ -86,7 +86,7 @@ d.growth_path(20, 48, 4)             # 第 21 周才首次到 48，不是 15~16 
 少一样，用户就没法判断这个方案到底可不可行。（这一条是补的：曾经只报了前两样，
 结果「减量周还能练什么」全靠临场猜。）
 
-**「合规」这两个字只能由 `audit_plan` 出具。** 不许因为某一项检查过了就说整张表合规。
+**「合规」这两个字只能由 `audit_plan` 出具。** 只有 `status == "passed"` 才算整表全过；`status` 有三种：`passed`、`failed`、`incomplete`。不许因为某一项检查过了就说整张表合规。
 实测里出现过两次：一次是 12 周减量表第 7、10 周各加 8 km（上限 6.4），
 却写"12 周全部通过校验"；一次是 18 周表第 13 周加量只隔 2 周（要求至少 4 周），
 却写"0 违规、退出码 0"。两次都是**只跑了一项校验，然后把那一项的结论说成了整张表的**。
@@ -96,12 +96,15 @@ weeks = [
     d.WeekEntry(week=i, weekly_km=v, sessions=(d.Session("L", L),))
     for i, (v, L) in enumerate([(24, 7)] * 2 + [(32, 9)] * 2, start=1)
 ]
-result = d.audit_plan(weeks, sessions_per_week=5, base_source="user")
-result.passed          # 六类检查全过才是 True
+result = d.audit_plan(
+    weeks, sessions_per_week=5, base_source="user", vdot=50.0
+)
+result.status          # passed / failed / incomplete
+result.passed          # 只有 passed 才是 True
 print(result.report()) # 逐条列出哪个第几周、哪一条
 ```
 
-`base_source="assumed"` 一定不通过——**起点是估的，整张表可以算，但不能说它合规。**
+`base_source="assumed"` 一定不通过——**起点是估的，整张表可以算，但不能说它合规。** 不给 `vdot`（或 `paces`）时时间上限没有检查，结果一定是 `incomplete`、`passed` 为假。`vdot` 没有默认可用值，必须由一次成绩算出来再填进去。
 
 **结构上注定不合规时，先说代价，再要数据。** 有人问「一周只能跑两天，能跑半马吗」。
 正确回答不是拒绝，也不是硬排一张表，而是：先把每个跑量档下长跑会超多少算出来
@@ -350,7 +353,8 @@ d.boundary("T 配速什么感觉")                 # None：这条在范围内�
 [p.topic_id for p in d.search("T 配速什么感觉")][0]   # 't-comfortably-hard'
 
 # 整表裁决：六类检查全过才说合规
-result = d.audit_plan(weeks, sessions_per_week=5, base_source="user")
+result = d.audit_plan(weeks, sessions_per_week=5, base_source="user", vdot=50.0)
+result.status                                # passed / failed / incomplete
 result.passed                                # 只有这一处可以出「合规」
 print(result.report())                       # 第几周、哪一条、超多少
 
@@ -374,7 +378,7 @@ python <skill目录>/daniels_cli.py plan 24
 python <skill目录>/daniels_cli.py taper --weeks 12 --race-week 12
 python <skill目录>/daniels_cli.py deload --base 35 --weeks 12 --race-week 12
 python <skill目录>/daniels_cli.py progression 35 35 35 28 35 35 43 --sessions 4  # 违规退出码 2
-python <skill目录>/daniels_cli.py audit plan.json          # 整表裁决，不合规退出码 2
+python <skill目录>/daniels_cli.py audit plan.json          # 整表裁决：不合规 2，缺 vdot 1
 python <skill目录>/daniels_cli.py calendar --race 2027-04-18   # 哪些长度还来得及
 python <skill目录>/daniels_cli.py intake --goal 21.1 --date 2027-03-21 --weekly 19
 python <skill目录>/daniels_cli.py cite D-T-02              # '第14章 L3478'
@@ -385,9 +389,12 @@ python <skill目录>/daniels_cli.py manifest -o skill.json
 ```
 
 `audit` 的输入是一个 JSON 文件（`-` 表示从标准输入读），格式见
-`daniels.audit.plan_from_dict`：顶层给 `sessions_per_week` 与 `base_source`，
+`daniels.audit.plan_from_dict`：顶层给 `sessions_per_week`、`base_source` 与 `vdot`（可选 `altitude_m`），
 `weeks` 里每周给 `week`、`weekly_km`、`sessions`（`[["L", 8], ["T", 4.8]]`），
-比赛周另加 `race_km`。
+比赛周另加 `race_km`。没有 `vdot` 时查不了时间上限，结果是 `incomplete`、退出码 1；
+不能把 `incomplete` 说成通过。不认识的顶层字段会被拒绝。
+所有子命令都有 `--json` 输出；`check --json` 会明确给出 `time_limits_checked`，
+它只查单次剂量，不能当作整表审计。
 
 如果你已经 `cd` 到 skill 目录里，`python -m daniels <子命令>` 等价，更短。
 **不要在别的工作目录里直接用 `-m daniels`**，会报 `No module named 'daniels'`。
@@ -450,4 +457,3 @@ python <skill目录>/daniels_cli.py manifest -o skill.json
 4. 说「不合规」时给了幅度没有（多少 km、多少 %、合规需要多少）？
 5. 第一次出现的 E/M/T/I/R 解释了没有？
 6. 缺的数据是问了还是自己补的？
-

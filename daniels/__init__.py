@@ -16,7 +16,7 @@
 """
 
 # 版本号必须在其他导入之前定义：manifest 会从这里取。
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 from .dose import (  # noqa: F401
     INTENSITIES,

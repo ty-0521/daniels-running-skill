@@ -109,7 +109,10 @@ class TestCompliantTable(unittest.TestCase):
     """把加量点和长跑都摆正之后，必须通过。"""
 
     def test_passes(self) -> None:
-        result = d.audit_plan(build(COMPLIANT_WEEKS, COMPLIANT_LONG), 5)
+        result = d.audit_plan(
+            build(COMPLIANT_WEEKS, COMPLIANT_LONG), 5,
+            base_source="user", vdot=51.0,
+        )
         self.assertTrue(result.passed, result.report())
         self.assertIn("通过", result.summary())
 
@@ -155,7 +158,10 @@ class TestEachCheckFires(unittest.TestCase):
         self.assertNotIn("6 类", result.summary())
 
     def test_checks_has_all_when_everything_runs(self) -> None:
-        result = d.audit_plan(build(COMPLIANT_WEEKS, COMPLIANT_LONG), 5)
+        result = d.audit_plan(
+            build(COMPLIANT_WEEKS, COMPLIANT_LONG), 5,
+            base_source="user", vdot=51.0,
+        )
         self.assertEqual(len(result.checks), 6)
         self.assertIn("6 类", result.summary())
 
@@ -178,7 +184,7 @@ class TestEachCheckFires(unittest.TestCase):
             d.WeekEntry(week=1, weekly_km=130.0, sessions=(d.Session("L", 32.5),)),
             d.WeekEntry(week=2, weekly_km=130.0, sessions=(d.Session("L", 32.5),)),
         )
-        result = d.audit_plan(weeks, 6)
+        result = d.audit_plan(weeks, 6, base_source="user", vdot=85.0)
         self.assertTrue(result.passed, result.report())
         joined = " ".join(result.notes)
         self.assertIn("129", joined)
@@ -307,6 +313,7 @@ class TestContract(unittest.TestCase):
         payload = {
             "sessions_per_week": 4,
             "base_source": "user",
+            "vdot": 51.0,
             "weeks": [
                 {"week": 1, "weekly_km": 30, "sessions": [["L", 9]]},
                 {"week": 2, "weekly_km": 30, "sessions": [["L", 9]]},
@@ -349,6 +356,7 @@ class TestAuditCli(unittest.TestCase):
         payload = {
             "sessions_per_week": 5,
             "base_source": "user",
+            "vdot": 51.0,
             "weeks": [
                 {
                     "week": entry.week,

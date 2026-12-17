@@ -426,6 +426,7 @@ class TestCliPlumbing(unittest.TestCase):
             {
                 "sessions_per_week": 4,
                 "base_source": "user",
+                "vdot": 51.0,
                 "weeks": [
                     {"week": 1, "weekly_km": 30, "sessions": [["L", 9]]},
                     {"week": 2, "weekly_km": 30, "sessions": [["L", 9]]},

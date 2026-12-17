@@ -113,16 +113,24 @@ for target in range(15, 86):
 check(close(max_speed_diff, 0.0, 1e-6), "反解速度一致", f"最大差 {max_speed_diff:.3e}")
 
 max_vdot_diff = 0.0
+out_of_range_rejected = True
 for distance in (800.0, 1600.0, 5000.0, 10000.0, 42195.0):
     for seconds in (150.0, 300.0, 600.0, 1200.0, 2400.0):
-        max_vdot_diff = max(
-            max_vdot_diff,
-            abs(
-                ref_vdot(distance, seconds)
-                - daniels.vdot_from_race(distance, seconds)
-            ),
-        )
+        expected = ref_vdot(distance, seconds)
+        if 20.0 <= expected <= 85.0:
+            max_vdot_diff = max(
+                max_vdot_diff,
+                abs(expected - daniels.vdot_from_race(distance, seconds)),
+            )
+        else:
+            try:
+                daniels.vdot_from_race(distance, seconds)
+            except daniels.VdotRangeError:
+                pass
+            else:
+                out_of_range_rejected = False
 check(close(max_vdot_diff, 0.0, 1e-9), "VDOT 正算一致", f"最大差 {max_vdot_diff:.3e}")
+check(out_of_range_rejected, "超范围 VDOT 被拒绝", "VdotRangeError")
 
 # ---------------------------------------------------------------------------
 # 2. 附录 D 的四个 VDOT 分界

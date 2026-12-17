@@ -1,6 +1,6 @@
 {
   "name": "daniels-running-skill",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "《丹尼尔斯经典跑步训练法（第3版）》的可验证知识库：数值层给配速与上限，规则层给周期与合规检查，叙述层给不带原文的解释",
   "layers": {
     "vdot": [
@@ -70,6 +70,11 @@
     "vdot_novice_upper": 30.0,
     "volume_split_km": 64.0,
     "weekly_volume_soft_max_km": 129.0,
+    "audit_statuses": [
+      "passed",
+      "failed",
+      "incomplete"
+    ],
     "altitude": {
       "negligible_below": 914.0,
       "reference": 2130.0,

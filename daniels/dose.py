@@ -750,7 +750,7 @@ def check_week(
     Returns
     -------
     list[Violation]
-        超限记录。空列表表示合规。
+        超限记录。空列表只表示这几节课没查出超限，不是整表裁决。
     """
     _require_positive("weekly_km", weekly_km)
     violations: list[Violation] = []

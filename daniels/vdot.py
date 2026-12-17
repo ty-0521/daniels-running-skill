@@ -237,7 +237,10 @@ def speed_of_vo2(vo2_ml: float) -> float:
     disc = b * b - 4 * a * c
     if disc <= 0:
         raise DanielsError(f"耗氧量 {vo2_ml!r} 无对应的正速度")
-    return (-b + math.sqrt(disc)) / (2 * a)
+    root = (-b + math.sqrt(disc)) / (2 * a)
+    if root <= 0:
+        raise DanielsError(f"耗氧量 {vo2_ml!r} 无对应的正速度")
+    return root
 
 
 def _check_vdot(vdot: float) -> None:
@@ -272,6 +275,8 @@ def vdot_from_race(distance_m: float, time_s: float) -> float:
     ------
     DanielsError
         距离或成绩非法。
+    VdotRangeError
+        算出来的 VDOT 超出书中数据范围 20~85。
     """
     if not isinstance(distance_m, (int, float)) or isinstance(distance_m, bool):
         raise DanielsError(
@@ -291,6 +296,17 @@ def vdot_from_race(distance_m: float, time_s: float) -> float:
         )
     if not time_s > 0:
         raise DanielsError(f"成绩必须为正数秒，收到 {time_s!r}")
+    value = _vdot_from_race_unchecked(distance_m, time_s)
+    _check_vdot(value)
+    return value
+
+
+def _vdot_from_race_unchecked(distance_m: float, time_s: float) -> float:
+    """只算原值，不检查 20~85 的边界。
+
+    ``race_time`` 的二分检索会故意试各种时间，中间值本来就会出界；
+    对外入口 ``vdot_from_race`` 才负责边界。
+    """
     minutes = time_s / 60.0
     speed = distance_m / minutes
     return vo2_of_speed(speed) / pct_max(minutes)
@@ -342,7 +358,7 @@ def race_time(distance_m: float, vdot: float) -> float:
     lo, hi = 30.0, 28800.0
     for _ in range(200):
         mid = (lo + hi) / 2.0
-        if vdot_from_race(distance_m, mid) > vdot:
+        if _vdot_from_race_unchecked(distance_m, mid) > vdot:
             lo = mid
         else:
             hi = mid

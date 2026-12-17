@@ -355,7 +355,7 @@ class IntakeState:
                 missing=tuple(s for s in pending if s.layer == layer),
             )
 
-        if not self.has("recent_result"):
+        if self.answers.get("recent_result") is None:
             return Status(
                 code="need_result",
                 missing=(FIELD_BY_KEY["recent_result"],),
@@ -510,10 +510,22 @@ def paces_from_intake(state: IntakeState) -> PaceSet:
     ValueError
         还没拿到可换算的成绩。
     """
-    if not state.has("recent_result"):
+    status = state.status()
+    if status.code == "stopped":
+        raise ValueError(
+            f"接诊已停止，不能出配速：{status.stop_reason}"
+        )
+    if status.code == "need_result":
         raise ValueError(
             "还没有计时的成绩，填不了配速。"
             "「最长跑过多少公里」换不出 VDOT——那需要一次尽力跑的距离和时间"
+        )
+    if status.code != "ready":
+        details = list(status.contradictions)
+        details.extend(spec.key for spec in status.missing)
+        raise ValueError(
+            f"接诊还没就绪（{status.code}）："
+            f"{'、'.join(details) if details else '请先补全必填信息'}"
         )
     distance, seconds = state.answers["recent_result"]
     vdot = vdot_from_race(distance, seconds)

@@ -99,7 +99,7 @@ E/M/T/I/R 是书里的五种训练强度，中文名第一次出现时它都会�
   [cap/error] 第 1 周：T 跑 6.0 km 超过上限 5.0 km（周跑量 50 km）
 ```
 
-「合规」这两个字只有整表审计全过才会说。超了多少、卡在哪条规则上，都会写出来，方便你改。
+「合规」这两个字只有整表审计 `status="passed"` 才会说；`failed` 是有错，`incomplete` 是还有检查没跑，同样不算通过。超了多少、卡在哪条规则上，都会写出来，方便你改。
 
 ### 例 3：快比赛了，这几周还练什么
 
@@ -139,7 +139,7 @@ VDOT 正反算误差不超过 0.21，配速误差不超过 1.5%（M 0.14%、T 0.
 
 `pace_audit.py` 是独立写的第二套方程实现，和库里的实现互相对照，用来排除「同一个笔误写了两遍」。
 
-632 项测试覆盖了 `daniels/` 96.9% 的语句（标准库 trace 统计）。没覆盖到的主要是参数写错时的报错分支。
+660 项测试覆盖了 `daniels/` 96.9% 的语句（标准库 trace 统计，2026-12-17 复测）。没覆盖到的主要是参数写错时的报错分支。
 
 书里有几处算术笔误和前后不一致，代码怎么处理的写在[书本勘误](docs/书本勘误.md)。
 
@@ -190,10 +190,12 @@ python daniels_cli.py topics
 | 码 | 含义 |
 |---|---|
 | 0 | 正常 |
-| 1 | 参数不对、格式不对、算不出来；`intake` 还没问齐 |
+| 1 | 参数不对、格式不对、算不出来；`intake` 还没问齐；`audit` 缺输入，无法判断 |
 | 2 | 跑完了，但发现了问题：超限、不合规、命中伤病红线 |
 
-`audit` 读一个 JSON 文件（给 `-` 就从标准输入读）。格式：顶层写 `sessions_per_week` 和 `base_source`，`weeks` 里每周写 `week`、`weekly_km`、`sessions`（如 `[["L", 8], ["T", 4.8]]`），比赛周另加 `race_km`。
+`audit` 读一个 JSON 文件（给 `-` 就从标准输入读）。格式：顶层写 `sessions_per_week`、`base_source` 和 `vdot`（可选 `altitude_m`），`weeks` 里每周写 `week`、`weekly_km`、`sessions`（如 `[["L", 8], ["T", 4.8]]`），比赛周另加 `race_km`。没有 `vdot` 就查不了 150 分钟/110 分钟这类时间上限，结果会是 `status="incomplete"`、退出码 1，不是通过。不认识的字段会被拒绝。
+
+要机器读就给 `--json`，所有子命令都有 JSON 输出。`check --json` 会带 `time_limits_checked` 和 `scope`：它只查这几节课的单次剂量，不是整表审计。
 
 ## 在代码里用
 
@@ -215,8 +217,8 @@ weeks = [
                 sessions=(d.Session("L", 15.0), d.Session("T", 5.0)))
     for i in (1, 2)
 ]
-result = d.audit_plan(weeks, sessions_per_week=4, base_source="user")
-result.passed                               # True
+result = d.audit_plan(weeks, sessions_per_week=4, base_source="user", vdot=49.8)
+result.passed                               # True（status 是 passed，没有未检查项）
 print(result.report())                      # 通过：2 周，6 类检查全过
 ```
 

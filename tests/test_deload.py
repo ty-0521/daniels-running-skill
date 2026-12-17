@@ -561,7 +561,8 @@ class TestDeloadCli(unittest.TestCase):
             "--sessions", "4",
         )
         self.assertEqual(code, 0)
-        self.assertIn("合规", out)
+        self.assertIn("未发现加量违规", out)
+        self.assertNotIn("合规", out)
 
     def test_taper_prints_the_series(self) -> None:
         code, out, _ = run("taper", "--weeks", "12", "--race-week", "12")

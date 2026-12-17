@@ -59,6 +59,8 @@ class TestExitCodeContract(unittest.TestCase):
 
         payload = {
             "sessions_per_week": 5,
+            "base_source": "user",
+            "vdot": 51.0,
             "weeks": [
                 {"week": 1, "weekly_km": 24, "sessions": [["L", 8]]},
                 {"week": 2, "weekly_km": 24, "sessions": [["L", 8]]},
@@ -295,7 +297,8 @@ class TestCheckCommand(unittest.TestCase):
             "check", "--weekly", "64", "--vdot", "49.8", "L16", "T6", "I3"
         )
         self.assertEqual(code, 0)
-        self.assertIn("合规", out)
+        self.assertIn("未发现超限", out)
+        self.assertNotIn("合规", out)
 
     def test_bad_session_exits_one(self) -> None:
         code, _, err = run("check", "--weekly", "64", "XYZ")

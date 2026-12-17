@@ -32,6 +32,7 @@ from .dose import (
     Session,
     check_week,
 )
+from .vdot import pace_set
 
 __all__ = [
     "BASE_SOURCES",
@@ -147,10 +148,30 @@ class PlanAudit:
     findings: Tuple[Finding, ...]
     volumes: Tuple[float, ...] = ()
     notes: Tuple[str, ...] = field(default_factory=tuple)
+    #: 没跑的检查。空元组才代表这份结论是完整的；缺 paces 时时间上限会记在这里。
+    unchecked: Tuple[str, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        """所有该跑的检查是否都有足够输入可跑。"""
+        return not self.unchecked
+
+    @property
+    def status(self) -> str:
+        """``passed`` / ``failed`` / ``incomplete``。
+
+        有明确错误就是 failed；没有错误但还有没跑的检查就是 incomplete。
+        只有 passed 才能说合规。
+        """
+        if self.findings:
+            return "failed"
+        if self.unchecked:
+            return "incomplete"
+        return "passed"
 
     @property
     def passed(self) -> bool:
-        return not self.findings
+        return self.status == "passed"
 
     @property
     def errors(self) -> Tuple[Finding, ...]:
@@ -167,17 +188,25 @@ class PlanAudit:
                 f"通过：{self.weeks} 周，{len(self.checks)} 类检查全过"
                 f"（{'、'.join(self.checks)}）"
             )
-        errors = len(self.errors)
-        warns = len(self.warnings)
-        parts = []
-        if errors:
-            parts.append(f"{errors} 项错误")
-        if warns:
-            parts.append(f"{warns} 项提示")
-        head = "、".join(parts)
+        if self.findings:
+            errors = len(self.errors)
+            warns = len(self.warnings)
+            parts = []
+            if errors:
+                parts.append(f"{errors} 项错误")
+            if warns:
+                parts.append(f"{warns} 项提示")
+            head = "、".join(parts)
+            tail = ""
+            if self.unchecked:
+                tail = f"；另有 {len(self.unchecked)} 项没有检查"
+            return (
+                f"不通过：{self.weeks} 周里有 {head}{tail}；"
+                "在修掉之前不可以说「合规」「0 违规」"
+            )
         return (
-            f"不通过：{self.weeks} 周里有 {head}；"
-            "在修掉之前不可以说「合规」「0 违规」"
+            f"无法判定：{self.weeks} 周有 {len(self.unchecked)} 项没有检查；"
+            "在补齐之前不可以说「合规」「0 违规」"
         )
 
     def report(self) -> str:
@@ -186,6 +215,8 @@ class PlanAudit:
         for item in self.findings:
             where = "全局" if item.week is None else f"第 {item.week} 周"
             lines.append(f"  [{item.check}/{item.severity}] {where}：{item.message}")
+        for item in self.unchecked:
+            lines.append(f"  [未检查] {item}")
         for note in self.notes:
             lines.append(f"  · {note}")
         return "\n".join(lines)
@@ -194,9 +225,12 @@ class PlanAudit:
         return {
             "weeks": self.weeks,
             "passed": self.passed,
+            "status": self.status,
+            "complete": self.complete,
             "checks": list(self.checks),
             "summary": self.summary(),
             "findings": [item.as_dict() for item in self.findings],
+            "unchecked": list(self.unchecked),
             "volumes": [round(v, 1) for v in self.volumes],
             "notes": list(self.notes),
         }
@@ -250,6 +284,24 @@ def plan_from_dict(payload: Dict[str, object]) -> Tuple[Tuple[WeekEntry, ...], D
     """
     if not isinstance(payload, dict):
         raise ValueError(f"计划必须是 JSON 对象，收到 {type(payload).__name__}")
+    allowed_top = {
+        "weeks", "sessions_per_week", "base_source", "surface",
+        "every_weeks", "phase", "vdot", "altitude_m",
+    }
+    unknown_top = sorted(
+        str(key) for key in payload
+        if key not in allowed_top and not str(key).startswith("_")
+    )
+    if unknown_top:
+        raise ValueError(
+            f"不认识的顶层字段：{unknown_top}。可用 {sorted(allowed_top)}；"
+            "以下划线开头的字段当备注，不参与计算"
+        )
+    if "base_source" not in payload:
+        raise ValueError(
+            "缺少 base_source：起点是用户给的（user）、由数据算出的（derived），"
+            "还是估的（assumed），必须写清"
+        )
     raw_weeks = payload.get("weeks")
     if not isinstance(raw_weeks, list) or not raw_weeks:
         raise ValueError("weeks 必须是非空数组")
@@ -290,13 +342,19 @@ def plan_from_dict(payload: Dict[str, object]) -> Tuple[Tuple[WeekEntry, ...], D
         raise ValueError("缺少 sessions_per_week（每周跑步次数）") from exc
     kwargs: Dict[str, object] = {
         "sessions_per_week": spw,
-        "base_source": str(payload.get("base_source", "user")),
+        "base_source": str(payload["base_source"]),
         "surface": str(payload.get("surface", "road")),
         "every_weeks": int(payload.get("every_weeks", 4)),
     }
     phase = payload.get("phase")
     if phase is not None:
         kwargs["phase"] = int(phase)
+    vdot = payload.get("vdot")
+    if vdot is not None:
+        kwargs["vdot"] = float(vdot)
+    altitude_m = payload.get("altitude_m")
+    if altitude_m is not None:
+        kwargs["altitude_m"] = float(altitude_m)
     return tuple(weeks), kwargs
 
 
@@ -304,8 +362,10 @@ def audit_plan(
     weeks: Sequence[WeekEntry],
     sessions_per_week: int,
     *,
-    base_source: str = "user",
+    base_source: str = "assumed",
     paces: object | None = None,
+    vdot: float | None = None,
+    altitude_m: float = 0.0,
     surface: str = "road",
     every_weeks: int = 4,
     phase: int | None = None,
@@ -321,9 +381,17 @@ def audit_plan(
     base_source : str, optional
         起点周跑量从哪来：``"user"``（用户给的）、``"derived"``（由用户给的
         数据算出）、``"assumed"``（估的）。**``"assumed"`` 一定不通过**——
-        估出来的起点不许拿来算"合规"。
+        估出来的起点不许拿来算"合规"。不写时默认就是 ``"assumed"``，
+        不知道来源不能让计划自动获得可信身份。
     paces : PaceSet, optional
         给了就把分钟上限也纳入判断（见 :func:`daniels.dose.check_week`）。
+        ``paces`` 和 ``vdot`` 都没给时，时间上限没有检查，结果会是
+        ``status="incomplete"``，``passed`` 一定为假。
+    vdot : float, optional
+        也可以直接给 VDOT，由本函数调用 ``pace_set(vdot, altitude_m)``。
+        和 ``paces`` 只能给一个。
+    altitude_m : float, optional
+        配合 ``vdot`` 使用，默认海平面。
     surface : str, optional
         ``"road"`` 或 ``"trail"``。
     every_weeks : int, optional
@@ -375,8 +443,13 @@ def audit_plan(
         raise ValueError(
             f"sessions_per_week 必须为正，收到 {sessions_per_week}"
         )
+    if paces is not None and vdot is not None:
+        raise ValueError("paces 和 vdot 只能给一个，不要同时给")
+    if paces is None and vdot is not None:
+        paces = pace_set(vdot, altitude_m=altitude_m)
 
     findings: list[Finding] = []
+    unchecked: list[str] = []
     notes_race: list[str] = []
     volume_notes: list[str] = []
     #: 实际跑过的检查。**必须动态填**——写死成六项的话，某项没跑也会被算进去，
@@ -389,10 +462,15 @@ def audit_plan(
         checked = list(entry.sessions)
         excluded: list[Session] = []
         if entry.race_km is not None:
-            checked, excluded = (
-                [s for s in checked if s.km < entry.race_km - 1e-9],
-                [s for s in checked if s.km >= entry.race_km - 1e-9],
+            race_index = next(
+                (
+                    i for i, session in enumerate(checked)
+                    if abs(session.km - entry.race_km) <= 1e-9
+                ),
+                None,
             )
+            if race_index is not None:
+                excluded = [checked.pop(race_index)]
         if checked:
             for violation in check_week(
                 checked,
@@ -534,6 +612,16 @@ def audit_plan(
     notes.extend(volume_notes)
     if base_source != "assumed":
         notes.append(f"起点来源：{base_source}")
+    if paces is None:
+        unchecked.append(
+            "时间上限未检查：没有给 paces 或 vdot，"
+            "L 的 150 分钟、M 的 110 分钟和越野 60 分钟上限没有参与判断"
+        )
+    notes.append(
+        "检查范围只到周跑量、单次距离/时间上限、长跑完整性、逐次合计、"
+        "加量节奏和起点来源；单回合时长、恢复比、巡航间歇累计时间等"
+        "课内结构不在本审计内（Session 只记录强度和公里数）"
+    )
 
     return PlanAudit(
         weeks=len(items),
@@ -541,4 +629,5 @@ def audit_plan(
         findings=tuple(findings),
         volumes=tuple(w.weekly_km for w in items),
         notes=tuple(notes),
+        unchecked=tuple(unchecked),
     )

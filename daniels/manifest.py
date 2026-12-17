@@ -217,6 +217,7 @@ def manifest() -> Dict[str, object]:
             "vdot_novice_upper": VDOT_NOVICE_UPPER,
             "volume_split_km": VOLUME_SPLIT_KM,
             "weekly_volume_soft_max_km": WEEKLY_VOLUME_SOFT_MAX_KM,
+            "audit_statuses": ["passed", "failed", "incomplete"],
             "altitude": {
                 "negligible_below": ALT_NEGLIGIBLE_M,
                 "reference": ALT_REFERENCE_M,

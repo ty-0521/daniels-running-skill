@@ -19,7 +19,7 @@
 退出码：三个值互斥，脚本可以据此分流。
 
 * ``0`` 跑通了
-* ``1`` 参数、格式或计算错误；``intake`` 还没就绪
+* ``1`` 参数、格式或计算错误；``intake`` 还没就绪；``audit`` 缺输入判断不了
 * ``2`` 检查跑完了但**发现了问题**：超限、不合规、命中红线
 
 ``argparse`` 默认用 2 报「命令写错了」，会和「发现了问题」撞车——
@@ -135,6 +135,18 @@ def cmd_vdot(args: argparse.Namespace) -> int:
     distance = parse_distance(args.distance)
     seconds = d.parse_time(args.time)
     vdot = d.vdot_from_race(distance, seconds)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "distance_m": distance,
+                    "time_s": seconds,
+                    "vdot": round(vdot, 2),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return EXIT_OK
     print(f"距离 {distance:.0f} m，成绩 {d.format_time(seconds)}")
     print(f"VDOT = {vdot:.2f}")
     return EXIT_OK
@@ -143,6 +155,9 @@ def cmd_vdot(args: argparse.Namespace) -> int:
 def cmd_paces(args: argparse.Namespace) -> int:
     paces = d.pace_set(args.vdot, altitude_m=args.altitude)
     info = paces.as_dict()
+    if args.json:
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return EXIT_OK
     print(f"VDOT {info['vdot']}")
     print(f"  E   {info['E_per_km'][0]} ~ {info['E_per_km'][1]} /km")
     print(f"  M   {info['M_per_km']} /km")
@@ -172,7 +187,7 @@ def cmd_cap(args: argparse.Namespace) -> int:
         surface=args.surface,
         phase=args.phase,
     )
-    paces = d.pace_set(args.vdot) if args.vdot else None
+    paces = d.pace_set(args.vdot) if args.vdot is not None else None
     pace = None
     if paces is not None:
         pace = paces.e_slow if args.intensity == "L" else getattr(
@@ -184,12 +199,30 @@ def cmd_cap(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     sessions = [parse_session(text) for text in args.sessions]
-    paces = d.pace_set(args.vdot) if args.vdot else None
+    paces = d.pace_set(args.vdot) if args.vdot is not None else None
     violations = d.check_week(
         sessions, args.weekly, paces=paces, surface=args.surface, phase=args.phase
     )
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "weekly_km": args.weekly,
+                    "sessions": [[item.intensity, item.km] for item in sessions],
+                    "violations": [item.as_dict() for item in violations],
+                    "time_limits_checked": paces is not None,
+                    "scope": "single-session dose only, not a whole-plan audit",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return EXIT_OK if not violations else EXIT_FINDINGS
     if not violations:
-        print(f"合规：{len(sessions)} 次训练，周跑量 {args.weekly:g} km")
+        print(
+            f"未发现超限：{len(sessions)} 次训练，周跑量 {args.weekly:g} km"
+            "（只检查这些课的单次剂量；整表结论用 audit）"
+        )
         return EXIT_OK
     print(f"发现 {len(violations)} 处超限：")
     for item in violations:
@@ -329,10 +362,10 @@ def cmd_progression(args: argparse.Namespace) -> int:
         return 2 if issues else 0
     if not issues:
         print(
-            f"合规：{len(args.volumes)} 周的表没有违反加量规则"
+            f"未发现加量违规：{len(args.volumes)} 周的表没有违反加量规则"
             f"（每次最多 +1.6 km × {args.sessions} 次 = "
             f"{d.volume_step_km(args.sessions):.1f} km，"
-            f"两次加量至少隔 {args.every} 周）"
+            f"两次加量至少隔 {args.every} 周；只检查这一项）"
         )
         return EXIT_OK
     print(f"发现 {len(issues)} 处违规：")
@@ -379,7 +412,11 @@ def cmd_audit(args: argparse.Namespace) -> int:
         print(json.dumps(result.as_dict(), ensure_ascii=False, indent=2))
     else:
         print(result.report())
-    return EXIT_OK if result.passed else EXIT_FINDINGS
+    if result.passed:
+        return EXIT_OK
+    if result.status == "incomplete":
+        return EXIT_ERROR
+    return EXIT_FINDINGS
 
 
 def cmd_intake(args: argparse.Namespace) -> int:
@@ -389,8 +426,13 @@ def cmd_intake(args: argparse.Namespace) -> int:
     if args.date:
         state.set("race_date", args.date)
     if args.result:
-        distance = parse_distance(args.result.split()[0])
-        seconds = d.parse_time(args.result.split()[1])
+        parts = args.result.split()
+        if len(parts) != 2:
+            raise CliError(
+                f"--result 要写成「距离 时间」，例如 '5k 28:12'；收到 {args.result!r}"
+            )
+        distance = parse_distance(parts[0])
+        seconds = d.parse_time(parts[1])
         state.set("recent_result", (distance, seconds))
     if args.will_test:
         state.set("will_test", True)
@@ -422,9 +464,22 @@ def cmd_intake(args: argparse.Namespace) -> int:
 def cmd_cite(args: argparse.Namespace) -> int:
     if args.search:
         hits = d.search_citations(args.search, limit=args.limit)
+        guesses = () if hits else d.citations_did_you_mean(args.search)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "query": args.search,
+                        "hits": [item.as_dict() for item in hits],
+                        "did_you_mean": [item.as_dict() for item in guesses],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return EXIT_OK
         if not hits:
             print(f"没有匹配的出处：{args.search!r}")
-            guesses = d.citations_did_you_mean(args.search)
             if guesses:
                 print("  你是不是想问：")
                 for item in guesses:
@@ -435,6 +490,15 @@ def cmd_cite(args: argparse.Namespace) -> int:
             print(f"{item.key:<10} {item.label:<30} {item.summary}")
         return EXIT_OK
     if args.list:
+        if args.json:
+            print(
+                json.dumps(
+                    [item.as_dict() for item in d.citations()],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return EXIT_OK
         for item in d.citations():
             print(f"{item.key:<10} {item.label:<30} {item.summary}")
         return EXIT_OK
@@ -521,6 +585,19 @@ def cmd_explain(args: argparse.Namespace) -> int:
     # 先过边界闸门：落在书里没有数据的区域，答「没有」比答「最像的那条」正确。
     gate = d.boundary(args.query)
     hits = d.search(args.query, limit=args.limit)
+    if args.json:
+        payload: dict = {
+            "query": args.query,
+            "boundary": gate.as_dict() if gate is not None else None,
+            "topics": [topic.as_dict() for topic in hits],
+            "did_you_mean": (
+                [topic.as_dict() for topic in d.explain_did_you_mean(args.query)]
+                if gate is None and not hits
+                else []
+            ),
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return EXIT_OK
     if gate is not None:
         print(f"■ {gate.question}")
         print(f"  {gate.answer}")
@@ -552,6 +629,20 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
 
 def cmd_topics(args: argparse.Namespace) -> int:
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "topics": [
+                        d.TOPICS[topic_id].as_dict() for topic_id in d.topic_ids()
+                    ],
+                    "boundaries": [item.as_dict() for item in d.BOUNDARIES],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return EXIT_OK
     for topic_id in d.topic_ids():
         print(f"{topic_id:<32}{d.TOPICS[topic_id].question}")
     print()
@@ -585,11 +676,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("vdot", help="由比赛成绩求 VDOT")
     p.add_argument("distance", help="距离，如 5k / 1600m / mile / 21097")
     p.add_argument("time", help="成绩，如 20:00 / 1:02:05")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_vdot)
 
     p = sub.add_parser("paces", help="按 VDOT 给出五档配速")
     p.add_argument("vdot", type=float)
     p.add_argument("--altitude", type=float, default=0.0, help="海拔（米）")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_paces)
 
     p = sub.add_parser("cap", help="单次训练的量上限")
@@ -600,12 +693,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--phase", type=int, choices=[1, 2, 3, 4])
     p.set_defaults(func=cmd_cap)
 
-    p = sub.add_parser("check", help="整周合规检查")
+    p = sub.add_parser("check", help="检查这些课的单次剂量是否超限（不是整表审计）")
     p.add_argument("sessions", nargs="+", help="如 L18 T9 I5")
     p.add_argument("--weekly", type=float, required=True)
     p.add_argument("--vdot", type=float)
     p.add_argument("--surface", choices=["road", "trail"], default="road")
     p.add_argument("--phase", type=int, choices=[1, 2, 3, 4])
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("plan", help="阶段划分")
@@ -689,9 +783,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("explain", help="检索解释词条")
     p.add_argument("query")
     p.add_argument("--limit", type=int, default=2)
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_explain)
 
     p = sub.add_parser("topics", help="列出全部词条 id")
+    p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_topics)
 
     p = sub.add_parser("manifest", help="导出清单 JSON")

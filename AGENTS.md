@@ -30,7 +30,7 @@ VDOT = 49.81
    写这个库的人自己手算过两次，两次都错（起点差一天、加量周数差 4~5 周）。
 2. **回答里的行号必须来自 `cite`**：`python daniels_cli.py cite D-T-02`。
    不许凭记忆写「第几章 L 多少」。
-3. **说「合规」之前必须跑 `audit`**，且只有 `passed=True` 才能说。
+3. **说「合规」之前必须跑 `audit`**，且只有 `passed=True`（`status == "passed"`）才能说。
    单项检查过了不等于整表合规。
 4. **缺数据就问。** 不许把「每次 35 分钟」折成公里，不许把「年底前」当成日期，
    不许把「最长跑过 8 公里」当成成绩。
@@ -54,7 +54,7 @@ python daniels_cli.py cap 64 T
 # 比赛日 → 能排哪些长度、从哪天开
 python daniels_cli.py calendar --race 2027-04-18
 
-# 整表裁决（不合规退出码 2）
+# 整表裁决（不合规退出码 2；缺 vdot 导致查不全退出码 1）
 python daniels_cli.py audit plan.json
 
 # 出处
@@ -76,8 +76,13 @@ weeks = [
     d.WeekEntry(week=i, weekly_km=30.0, sessions=(d.Session("L", 9.0),))
     for i in (1, 2)
 ]
-d.audit_plan(weeks, sessions_per_week=4).passed   # True
+d.audit_plan(
+    weeks, sessions_per_week=4, base_source="user", vdot=50.0
+).passed   # True
 ```
+
+`audit_plan` 的 `status` 有 `passed` / `failed` / `incomplete` 三种。
+不给 `vdot`（或 `paces`）时时间上限没检查，一定是 `incomplete`，`passed` 为假。
 
 ## 更细的行为准则
 
@@ -87,7 +92,7 @@ d.audit_plan(weeks, sessions_per_week=4).passed   # True
 
 ```bash
 python -m unittest discover -s tests -t .   # 会打印 Ran N tests / OK
-python pace_audit.py                        # 75 项独立校验，失败退出码 1
+python pace_audit.py                        # 76 项独立校验，失败退出码 1
 ```
 
 这两条绿，才说明你手上的代码是真的。
